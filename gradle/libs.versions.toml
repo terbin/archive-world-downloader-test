@@ -24,15 +24,15 @@ xaero-minimapNeoforge = "25.3.13"
 xaero-lib = "1.1.15"
 
 # Build tooling
-kotlin = "2.3.21"
+kotlin = "2.4.0"
 detekt = "1.23.8"
 ktlint-tool = "1.8.0"
 ktlint-gradle = "14.2.0"
 mod-publish-plugin = "2.0.0"
 
 # Tests
-junit-jupiter = "5.14.4"
-junit-platformLauncher = "1.14.4"
+junit-jupiter = "6.1.0"
+junit-platformLauncher = "6.1.0"
 gson = "2.14.0"
 
 [libraries]
