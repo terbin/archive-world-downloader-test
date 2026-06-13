@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "id": "wdl",
+  "version": "${version}",
+  "name": "Archive World Downloader",
+  "description": "Save server worlds to local singleplayer saves.",
+  "authors": [
+    "terbin"
+  ],
+  "contributors": [
+    "Constructor",
+    "P529",
+    "rfresh"
+  ],
+  "contact": {
+    "homepage": "https://github.com/thearchive-world/archive-world-downloader",
+    "sources": "https://github.com/thearchive-world/archive-world-downloader"
+  },
+  "license": "GNU General Public License v3.0",
+  "icon": "assets/wdl/wdl.png",
+  "environment": "client",
+  "accessWidener": "wdl.accesswidener",
+  "entrypoints": {
+    "client": [
+      {
+        "adapter": "kotlin",
+        "value": "world.thearchive.wdl.fabric.WdlFabric"
+      }
+    ],
+    "modmenu": [
+      "world.thearchive.wdl.fabric.WdlModMenuIntegration"
+    ]
+  },
+  "mixins": [
+    "wdl.mixins.common.json",
+    "wdl.mixins.fabric.json"
+  ],
+  "depends": {
+    "fabricloader": ">=${fabric_loader_min_version}",
+    "fabric-api": "*",
+    "minecraft": ["${minecraft_version}"],
+    "java": ">=21",
+    "fabric-language-kotlin": ">=${fabric_kotlin_version}"
+  }
+}
