@@ -1,0 +1,54 @@
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      # gradle/actions 6.x ships under a license the project considers
+      # unacceptable for this CI surface. Stay on 5.x; future 5.x minor and
+      # patch bumps still get suggested. Re-evaluate when a 7.x line lands.
+      - dependency-name: "gradle/actions"
+        versions: ["6.x"]
+
+  # Dependabot reads this file only from the default branch (dev) and never from
+  # a release branch, so all update PRs land on dev and reach the per-MC release
+  # branches by cherry-pick, the same path as every other change under
+  # branch-per-MC. There is deliberately no target-branch: it would grant version
+  # updates only (never security updates, which always target the default branch)
+  # and would fork N branches' versions away from dev, fighting the parity check.
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Batch the un-ignored (version-agnostic) bumps into one PR so a quiet week
+    # is a single PR rather than one per coordinate.
+    groups:
+      gradle-agnostic:
+        patterns: ["*"]
+    ignore:
+      # Minecraft-version-coupled dependencies. Their correct version is fixed by
+      # the branch's MC target, not "latest", and older MC lines often have no
+      # valid newer release, so a Dependabot bump here is noise-or-wrong. Each
+      # version branch pins these itself in gradle/libs.versions.toml at cut.
+      # The MC, NeoForge-runtime, Xaero, and Parchment versions are NOT listed:
+      # they are loose [versions] strings consumed via build-DSL interpolation
+      # (loom's minecraft(...), maven.modrinth: coordinates), so Dependabot never
+      # resolves them and there is nothing to ignore.
+      - dependency-name: "net.fabricmc:fabric-loader"
+      - dependency-name: "net.fabricmc.fabric-api:fabric-api"
+      - dependency-name: "net.fabricmc:fabric-language-kotlin"
+      - dependency-name: "com.terraformersmc:modmenu"
+      - dependency-name: "thedarkcolour:kotlinforforge-neoforge"
+      # loom and moddev are inline-versioned catalog plugins, which Dependabot
+      # tracks by their bare plugin id. The trailing glob also covers the
+      # ".gradle.plugin" marker coordinate; no other catalog entry shares either
+      # prefix, so it cannot over-match.
+      - dependency-name: "net.fabricmc.fabric-loom-remap*"
+      - dependency-name: "net.neoforged.moddev*"
+      # Kotlin is left live so build-tooling bumps still flow, but the bundled
+      # fabric-language-kotlin pins a matching Kotlin (the "+kotlin.x.y.z" tail of
+      # its version). A kotlin-gradle-plugin bump without FLK moving in lockstep
+      # mismatches at runtime, so review Kotlin PRs against FLK, or uncomment to
+      # manage Kotlin by hand alongside FLK:
+      # - dependency-name: "org.jetbrains.kotlin:*"

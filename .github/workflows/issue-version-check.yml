@@ -1,0 +1,152 @@
+name: Issue version check
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  issues: write
+
+jobs:
+  check-version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1
+        with:
+          script: |
+            const MODRINTH_PROJECT_ID = 'x6JOJ1sf';
+            const OUTDATED_LABEL = 'outdated-version';
+
+            const body = context.payload.issue.body || '';
+
+            // Issue Forms render each field as `### <label>` followed by the value on the next non-empty line.
+            const extractField = (label) => {
+              const re = new RegExp(`^### ${label}\\s*\\n+([^\\n]+)`, 'm');
+              const m = body.match(re);
+              return m ? m[1].trim() : null;
+            };
+
+            const wdlVersion = extractField('WDL version');
+            const mcVersionRaw = extractField('Minecraft version');
+            if (!wdlVersion || !mcVersionRaw) {
+              core.info('Could not parse WDL or Minecraft version field; skipping.');
+              return;
+            }
+
+            // Multi-select dropdowns serialize as comma-separated values. Keep only entries
+            // that look like a Minecraft version; "Other (mention in description)" drops out.
+            const mcVersions = mcVersionRaw
+              .split(',')
+              .map(s => s.trim())
+              .filter(s => /^\d+\.\d+(\.\d+)?$/.test(s));
+            if (!mcVersions.length) {
+              core.info(`No parseable Minecraft version in "${mcVersionRaw}"; skipping.`);
+              return;
+            }
+
+            const url = `https://api.modrinth.com/v2/project/${MODRINTH_PROJECT_ID}/version`
+              + `?game_versions=${encodeURIComponent(JSON.stringify(mcVersions))}`
+              + `&loaders=${encodeURIComponent(JSON.stringify(['fabric','neoforge','quilt']))}`;
+
+            const res = await fetch(url, {
+              headers: { 'User-Agent': 'thearchive-world/archive-world-downloader issue-version-check (https://github.com/thearchive-world/archive-world-downloader)' },
+            });
+            if (!res.ok) {
+              core.warning(`Modrinth API returned ${res.status}; skipping.`);
+              return;
+            }
+            const versions = await res.json();
+            if (!Array.isArray(versions) || !versions.length) {
+              core.info('Modrinth returned no matching versions; skipping.');
+              return;
+            }
+
+            const latest = versions[0].version_number;
+            const currentLabels = (context.payload.issue.labels || []).map(l => l.name);
+
+            // Semver 2.0 compare. WDL ships `<core>+<mc>` build metadata; strip it before comparing
+            // (build metadata is ignored per the spec, and we already filter Modrinth by MC version).
+            const parseSemver = (v) => {
+              const stripped = v.replace(/^v/, '').replace(/\+.*$/, '');
+              const m = stripped.match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
+              if (!m) return null;
+              return { major: +m[1], minor: +m[2], patch: +m[3], pre: m[4] ?? null };
+            };
+            const compareSemver = (a, b) => {
+              if (a.major !== b.major) return a.major - b.major;
+              if (a.minor !== b.minor) return a.minor - b.minor;
+              if (a.patch !== b.patch) return a.patch - b.patch;
+              if (a.pre === null && b.pre === null) return 0;
+              if (a.pre === null) return 1;
+              if (b.pre === null) return -1;
+              const aIds = a.pre.split('.');
+              const bIds = b.pre.split('.');
+              for (let i = 0; i < Math.max(aIds.length, bIds.length); i++) {
+                if (i >= aIds.length) return -1;
+                if (i >= bIds.length) return 1;
+                const aNum = /^\d+$/.test(aIds[i]);
+                const bNum = /^\d+$/.test(bIds[i]);
+                if (aNum && bNum) {
+                  const diff = +aIds[i] - +bIds[i];
+                  if (diff !== 0) return diff;
+                } else if (aNum) {
+                  return -1;
+                } else if (bNum) {
+                  return 1;
+                } else {
+                  const cmp = aIds[i].localeCompare(bIds[i]);
+                  if (cmp !== 0) return cmp;
+                }
+              }
+              return 0;
+            };
+
+            const reportedParsed = parseSemver(wdlVersion);
+            const latestParsed = parseSemver(latest);
+            const isOutdated = reportedParsed && latestParsed
+              ? compareSemver(reportedParsed, latestParsed) < 0
+              : wdlVersion !== latest;
+
+            if (!isOutdated) {
+              if (currentLabels.includes(OUTDATED_LABEL)) {
+                try {
+                  await github.rest.issues.removeLabel({
+                    owner: context.repo.owner,
+                    repo: context.repo.repo,
+                    issue_number: context.issue.number,
+                    name: OUTDATED_LABEL,
+                  });
+                } catch (e) {
+                  // already removed; ignore
+                }
+              }
+              core.info(`Reported version ${wdlVersion} is not older than latest ${latest}.`);
+              return;
+            }
+
+            // Dedupe: comment only on the first detection. Subsequent edits re-check but don't re-post.
+            if (currentLabels.includes(OUTDATED_LABEL)) {
+              core.info(`Already labeled ${OUTDATED_LABEL}; not re-commenting.`);
+              return;
+            }
+
+            const mcList = mcVersions.join(', ');
+            const comment =
+              `Thanks for reporting!\n\n` +
+              `The version you mentioned (\`${wdlVersion}\`) doesn't match the latest WDL build on Modrinth for Minecraft ${mcList}, which is \`${latest}\`.\n\n` +
+              `Could you reproduce the bug on \`${latest}\` and let us know if it still happens? Often something that looks like a fresh bug has already been fixed in a more recent release.\n\n` +
+              `_(Automated check. If you've already tested on the latest version, please update the issue body to reflect that.)_`;
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body: comment,
+            });
+
+            await github.rest.issues.addLabels({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              labels: [OUTDATED_LABEL],
+            });
