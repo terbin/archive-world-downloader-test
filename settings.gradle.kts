@@ -23,3 +23,7 @@ plugins {
 include("common")
 include("fabric")
 include("neoforge")
+
+// CI double-confirm (test repo only): a normal buildable change on dev, no
+// .github involved, to prove the dev push trigger fires on ordinary commits.
+
