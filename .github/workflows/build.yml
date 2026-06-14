@@ -12,6 +12,7 @@ on:
       - '!.github/workflows/build.yml'
   push:
     branches:
+      - 'dev'
       - '1.[0-9]+.[0-9]+'
     paths-ignore:
       - '**.md'
@@ -23,7 +24,10 @@ on:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Cancel superseded runs only for PRs, where only the latest push matters. For
+  # push to dev or a release branch, let every commit build to completion so each
+  # trunk commit keeps its own status (no gaps when bisecting a regression).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
