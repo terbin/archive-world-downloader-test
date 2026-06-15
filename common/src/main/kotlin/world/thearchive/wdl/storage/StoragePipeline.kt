@@ -111,7 +111,7 @@ internal object StoragePipeline {
     // this function, so this only fires on direct misuse.
     internal fun launch(
         levelName: String,
-        onSubscribed: () -> Unit = {},
+        onSubscribed: (drainAlive: () -> Boolean) -> Unit = {},
     ): Job {
         check(drainJob?.isActive != true) { "Drain already running" }
         val state = DrainState(levelName, Channel(Channel.UNLIMITED))
@@ -137,7 +137,7 @@ internal object StoragePipeline {
 
     private suspend fun runDrain(
         state: DrainState,
-        onSubscribed: () -> Unit,
+        onSubscribed: (drainAlive: () -> Boolean) -> Unit,
         levelSource: LevelStorageSource,
         initialLevel: Level?,
         isLocalServer: Boolean,
@@ -178,8 +178,10 @@ internal object StoragePipeline {
                 // Any emit landing before the for-loop is buffered (UNLIMITED).
                 // mc.execute hops to the render thread because callers typically
                 // seed the flow from mc.world state, which the render thread
-                // mutates each tick.
-                mc.execute { onSubscribed() }
+                // mutates each tick. The drainAlive predicate lets the callback
+                // detect, when it finally runs, that a fast stop already drove
+                // this drain through its cleanup tail and closed the channel.
+                mc.execute { onSubscribed { !state.terminated } }
 
                 for (storeable in state.channel) {
                     state.process(storeable, openSession)
@@ -204,7 +206,11 @@ internal object StoragePipeline {
         }
 
         // Close before storage tear-down so any late emit() lands in the
-        // post-close escalation rather than queueing into a dead drain.
+        // post-close escalation rather than queueing into a dead drain. Mark the
+        // drain terminated in the same breath so the start-seed callback, if it
+        // is still queued on the render thread, skips itself rather than seeding
+        // ~150 storeables into the just-closed channel.
+        state.terminated = true
         state.channel.close()
 
         // Flush and close any chunk-log writers opened during the drain. Runs

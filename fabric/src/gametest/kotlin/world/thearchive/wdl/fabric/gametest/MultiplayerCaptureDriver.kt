@@ -46,6 +46,7 @@ internal object MultiplayerCaptureDriver {
         context: ClientGameTestContext,
         scenario: (server: TestDedicatedServerContext) -> Unit,
     ) {
+        CaptureErrorGuard.reset()
         context.worldBuilder().createServer().use { server ->
             server.connect().use { connection ->
                 connection.clientWorld.waitForChunksDownload()
@@ -53,6 +54,7 @@ internal object MultiplayerCaptureDriver {
             }
         }
         context.waitForScreen(TitleScreen::class.java)
+        CaptureErrorGuard.assertClean()
     }
 
     // Boots the dedicated server, runs the first session over one connection, disconnects, then runs the
@@ -66,6 +68,7 @@ internal object MultiplayerCaptureDriver {
         firstSession: (server: TestDedicatedServerContext) -> Unit,
         secondSession: (server: TestDedicatedServerContext) -> Unit,
     ) {
+        CaptureErrorGuard.reset()
         context.worldBuilder().createServer().use { server ->
             server.connect().use { connection ->
                 connection.clientWorld.waitForChunksDownload()
@@ -77,6 +80,7 @@ internal object MultiplayerCaptureDriver {
             }
         }
         context.waitForScreen(TitleScreen::class.java)
+        CaptureErrorGuard.assertClean()
     }
 
     fun startCapture(

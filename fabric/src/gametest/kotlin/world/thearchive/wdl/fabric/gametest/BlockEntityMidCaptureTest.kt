@@ -66,6 +66,9 @@ class BlockEntityMidCaptureTest : FabricClientGameTest {
             .create()
             .use { singleplayer ->
                 singleplayer.clientWorld.waitForChunksRender()
+                // The lone single-player scenario; it drives CaptureController directly rather than
+                // through MultiplayerCaptureDriver, so it arms the capture-error guard itself.
+                CaptureErrorGuard.reset()
 
                 context.runOnClient<RuntimeException> {
                     CaptureController.start(CAPTURE_NAME, verbatim = true, confirmed = true)
@@ -93,6 +96,7 @@ class BlockEntityMidCaptureTest : FabricClientGameTest {
                 val regionFile = savesDir.resolve(CAPTURE_NAME).resolve("region").resolve("r.0.0.mca")
                 verifyCapture(regionFile)
             }
+        CaptureErrorGuard.assertClean()
     }
 
     private fun verifyCapture(regionFile: Path) {

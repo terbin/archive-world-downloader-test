@@ -35,6 +35,14 @@ internal class DrainState(
 
     @Volatile var lastFailure: Throwable? = null
 
+    // Flipped true in runDrain's cleanup tail, alongside channel.close(). The
+    // start-seed callback is dispatched onto the render thread at drain launch
+    // but may not run until after a fast stop has already closed this channel
+    // and finished cleanup; it reads this flag (drain-scoped, so a later drain's
+    // state cannot mask it) to skip seeding into the dead channel. @Volatile
+    // because the IO drain writes it and the render thread reads it.
+    @Volatile var terminated: Boolean = false
+
     val cachedStorages: MutableMap<String, RegionStorage> = mutableMapOf()
 
     // Per-drain BufferedWriter cache keyed by chunk-log path string. Single-

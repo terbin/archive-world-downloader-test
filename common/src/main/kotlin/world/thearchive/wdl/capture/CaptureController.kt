@@ -280,26 +280,35 @@ object CaptureController {
     }
 
     private fun launchDrain(potentialName: String) =
-        StoragePipeline.launch(potentialName) {
-            // Runs once the collect loop has subscribed. If a stop was already
-            // requested while the drain was still starting up (a disconnect or a
-            // finish-download click during the cross-session coverage scan, before
-            // this subscriber existed), stop()'s DownloadDoneStorable was emitted into a
-            // subscriber-less flow and silently dropped, so the collect loop would
-            // otherwise suspend forever with no termination signal and strand the
-            // open session lock. Re-emit it here, now that a collector exists, so
-            // the drain always reaches its cleanup tail. isStopping covers both the
-            // disconnect and the still-connected stop; mc.level == null is the
-            // disconnect form of the same race as defense in depth.
-            if (isStopping || gateway.level == null) {
-                StoragePipeline.emit(DownloadDoneStorable())
-                return@launch
-            }
-            try {
-                syncCacheFromWorldState()
-            } catch (e: Throwable) {
-                log.error("Initial download sync failed for $potentialName", e)
-                Notifier.sendError("wdl.log.error.initial_sync_failed", potentialName, e.localizedMessage)
+        StoragePipeline.launch(potentialName) { drainAlive ->
+            // Dispatched onto the render thread at drain launch, so by the time it
+            // runs a fast stop may have driven the drain through its cleanup tail.
+            // startSeedAction picks the action from the state observed right now;
+            // see its doc for why liveness has to win over the stop / level checks.
+            when (startSeedAction(drainAlive(), isStopping, gateway.level != null)) {
+                // The drain already closed its channel: anything emitted now would
+                // land in the dead channel and escalate as a spurious drop.
+                StartSeedAction.NONE -> {
+                    return@launch
+                }
+
+                // Stop or disconnect requested before this subscriber existed but
+                // while the drain was still live: re-emit the done tail so the
+                // collect loop reaches cleanup. The UNLIMITED channel already
+                // buffers stop()'s own DownloadDoneStorable, so this is a backstop.
+                StartSeedAction.SIGNAL_DONE -> {
+                    StoragePipeline.emit(DownloadDoneStorable())
+                }
+
+                // Normal start: capture current world state.
+                StartSeedAction.SEED -> {
+                    try {
+                        syncCacheFromWorldState()
+                    } catch (e: Throwable) {
+                        log.error("Initial download sync failed for $potentialName", e)
+                        Notifier.sendError("wdl.log.error.initial_sync_failed", potentialName, e.localizedMessage)
+                    }
+                }
             }
         }
 
