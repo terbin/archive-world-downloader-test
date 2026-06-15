@@ -33,13 +33,13 @@ loom {
         // convention, not a toggle.
         configureEach {
             if (name == "clientGameTest") {
-                property("fabric.client.gametest.disableNetworkSynchronizer", "true")
+                systemProperties.put("fabric.client.gametest.disableNetworkSynchronizer", "true")
                 // -Pwdl.harness.regenerateGolden makes the harness scenario write its normalized
                 // capture to the golden source tree (instead of asserting against it), so an
                 // intentional capture change is reviewed as a git diff of the SNBT golden.
                 if (project.hasProperty("wdl.harness.regenerateGolden")) {
-                    property("wdl.harness.regenerateGolden", "true")
-                    property(
+                    systemProperties.put("wdl.harness.regenerateGolden", "true")
+                    systemProperties.put(
                         "wdl.harness.goldenSourceDir",
                         file("src/gametest/resources/wdl/harness/golden").absolutePath,
                     )
