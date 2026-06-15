@@ -1,0 +1,103 @@
+name: Client Gametest
+
+# The Fabric client gametests drive a real Minecraft client connected to an
+# in-process dedicated server and assert the on-disk capture output, so they are
+# the behavioral correctness tier. They are slow (a full client boot plus a
+# multi-scenario run) and depend on a working display and OpenGL context, which
+# makes them too heavy and too flake-prone to sit in the fast build/check gate.
+# This is therefore a separate workflow from build.yml: a red or slow gametest
+# run must never hold up the fast unit and serializer tiers that build.yml gates.
+# It is informational until a stability soak justifies promoting it to a required
+# status in branch protection (a repository setting, not a field in this file).
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.gitignore'
+      - '.gitattributes'
+      - '.github/**'
+      - '!.github/workflows/gametest.yml'
+  push:
+    branches:
+      - 'dev'
+      - '1.[0-9]+.[0-9]+'
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.gitignore'
+      - '.gitattributes'
+      - '.github/**'
+      - '!.github/workflows/gametest.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Cancel superseded runs only for PRs, where only the latest push matters. For
+  # push to dev or a release branch, let every commit run to completion so each
+  # trunk commit keeps its own status (no gaps when bisecting a regression).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  client-gametest:
+    runs-on: ubuntu-latest
+    # The local run boots the client and works through all scenarios in a few
+    # minutes, but a hosted runner has no warm Gradle or loom cache and renders
+    # through software OpenGL, so the first run pays a cold setup. Budget
+    # generously rather than risk killing a legitimately slow but green run.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Setup JDK
+        uses: actions/setup-java@v5
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+
+      # The client needs a display to open a GLFW window and a GL implementation
+      # to back the context. A hosted runner has neither a screen nor a GPU, so
+      # Xvfb supplies a virtual framebuffer and the mesa DRI package supplies the
+      # llvmpipe software rasterizer. mesa is preinstalled on the hosted ubuntu
+      # image; installing it here keeps the dependency explicit and survives a
+      # future image that drops it.
+      - name: Install Xvfb and software OpenGL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgl1-mesa-dri
+
+      - name: Elevate wrapper permissions
+        run: chmod +x ./gradlew
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v5
+
+      # xvfb-run runs the client against the virtual framebuffer it creates, so no
+      # real display is needed. LIBGL_ALWAYS_SOFTWARE pins mesa to llvmpipe; the
+      # runner has no GPU so software is already the only path, but pinning it
+      # documents the intent and guards a runner that might expose one.
+      # --no-configuration-cache is required because the loom run task fails to
+      # reuse a cached configuration (it reads a stale argFile), the same quirk
+      # the neoforge unit-test run carries.
+      - name: Run Fabric client gametests (headless)
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: >-
+          xvfb-run -a --server-args="-screen 0 1280x1024x24"
+          ./gradlew :fabric:runClientGameTest --no-configuration-cache --stacktrace
+
+      # The gametest framework writes a screenshot only when a scenario fails, so
+      # this artifact is empty on a green run and carries the failing frame
+      # otherwise. Keep it for post-mortem on a red run.
+      - name: Upload gametest screenshots
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gametest-screenshots
+          path: fabric/build/run/clientGameTest/screenshots
+          if-no-files-found: ignore

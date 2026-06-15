@@ -1,0 +1,56 @@
+# Gradle
+.gradle
+**/build/
+!**/src/**/build/
+local.properties
+
+# Kotlin Gradle plugin data
+# https://kotlinlang.org/docs/whatsnew20.html#new-directory-for-kotlin-data-in-gradle-projects
+.kotlin/
+
+# JetBrains IDEs
+# Share project-level settings, ignore user-specific + Gradle-regenerated state
+# https://www.jetbrains.com/help/idea/enabling-version-control.html
+.idea/*
+!.idea/vcs.xml
+!.idea/copyright/
+!.idea/inspectionProfiles/
+!.idea/dictionaries/
+!.idea/icon.svg
+*.iml
+*.iws
+*.ipr
+out/
+
+# Eclipse
+.classpath
+.project
+.settings/
+bin/
+!**/src/**/bin/
+
+# VS Code
+.vscode/
+
+# Minecraft mod runtime + datagen
+run/
+!**/src/**/run/
+.run/
+**/src/generated/**/.cache/
+repo/
+!**/src/**/repo/
+
+# JVM crash + profiler dumps
+hs_err_*.log
+replay_*.log
+*.hprof
+*.jfr
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+[Dd]esktop.ini
+$RECYCLE.BIN/
+*.stackdump
