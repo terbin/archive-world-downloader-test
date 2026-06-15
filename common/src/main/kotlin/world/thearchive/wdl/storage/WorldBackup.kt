@@ -17,6 +17,7 @@ import world.thearchive.wdl.mc
 import world.thearchive.wdl.resolveContained
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.Path
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
@@ -59,25 +60,49 @@ internal object WorldBackup {
                 return
             }
         scope.launch {
-            var ok = false
-            var failure: Throwable? = null
-            try {
-                FolderZipper.zipFolder(source, dest, {}, config.debug.logCompressionProgress)
-                ok = true
-            } catch (e: IOException) {
-                failure = e
-                log.error("Failed to back up $source before merge", e)
-            } finally {
-                // Reset the guard in finally, not in the success/failure paths, so
-                // success, failure, and coroutine cancellation all clear it; a guard
-                // left true would silently disable every later download until
-                // restart. Delete the partial on any non-success exit so a
-                // half-written zip is never mistaken for a valid rollback point.
-                if (!ok) runCatching { Files.deleteIfExists(dest) }
-                mc.execute {
-                    CaptureController.isBackingUp = false
-                    if (ok) onDone() else onError(failure ?: IOException("World backup did not complete"))
-                }
+            runBackupBody(
+                source = source,
+                dest = dest,
+                zip = { FolderZipper.zipFolder(source, dest, {}, config.debug.logCompressionProgress) },
+                marshal = { block -> mc.execute { block() } },
+                onDone = onDone,
+                onError = onError,
+            )
+        }
+    }
+
+    // The mc-free core of run(): zip, then on any exit clear the guard, delete a
+    // partial, and route the outcome. Held apart from run()'s saves-dir reads and
+    // its client-thread marshal so :common:test can pin the failure routing
+    // without a live client, the way StartSeedActionTest pins the teardown-race
+    // decision the gametests cannot force. run() injects the real zip op and the
+    // mc.execute marshal; the decision path is unchanged.
+    internal fun runBackupBody(
+        source: Path,
+        dest: Path,
+        zip: () -> Unit,
+        marshal: (() -> Unit) -> Unit,
+        onDone: () -> Unit,
+        onError: (Throwable) -> Unit,
+    ) {
+        var ok = false
+        var failure: Throwable? = null
+        try {
+            zip()
+            ok = true
+        } catch (e: IOException) {
+            failure = e
+            log.error("Failed to back up $source before merge", e)
+        } finally {
+            // Reset the guard in finally, not in the success/failure paths, so
+            // success, failure, and coroutine cancellation all clear it; a guard
+            // left true would silently disable every later download until
+            // restart. Delete the partial on any non-success exit so a
+            // half-written zip is never mistaken for a valid rollback point.
+            if (!ok) runCatching { Files.deleteIfExists(dest) }
+            marshal {
+                CaptureController.isBackingUp = false
+                if (ok) onDone() else onError(failure ?: IOException("World backup did not complete"))
             }
         }
     }
