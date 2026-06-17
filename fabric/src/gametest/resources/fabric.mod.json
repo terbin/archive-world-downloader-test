@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "id": "wdl-gametest",
+  "version": "1.0.0",
+  "name": "WDL harness gametest",
+  "environment": "client",
+  "entrypoints": {
+    "fabric-client-gametest": [
+      "world.thearchive.wdl.fabric.gametest.BlockEntityMidCaptureTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerModeGateTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerCaptureSmokeTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerContainerCaptureTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerEntitySessionIsolationTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerVehicleInventoryOnScreenCloseTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerContainerCountedOnceTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerPlayerDataBothPathsTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerEnderItemsAcrossDimensionTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerCrossDimensionChunkRoutingTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerEnderItemsSurviveResumeTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerVehicleInventorySurvivesResumeTest",
+      "world.thearchive.wdl.fabric.gametest.MultiplayerExistingWorldConfirmTest"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=0.16.0",
+    "minecraft": "*"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "world.thearchive.wdl.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "MultiPlayerGameModeMixin",
+    "ClientPacketListenerMixin",
+    "ClientLevelMixin",
+    "LevelChunkMixin",
+    "DebugRendererMixin",
+    "PauseScreenMixin",
+    "GuiMixin",
+    "WorldOpenFlowsMixin",
+    "CameraMixin",
+    "WdlAbstractHorseAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

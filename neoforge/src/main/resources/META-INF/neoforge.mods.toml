@@ -1,0 +1,39 @@
+modLoader = "kotlinforforge"
+loaderVersion = "[${kotlin_neoforge_min_version},)"
+license = "GNU General Public License v3.0"
+issueTrackerURL = "https://github.com/thearchive-world/archive-world-downloader/issues"
+
+[[mods]]
+modId = "wdl"
+version = "${version}"
+displayName = "Archive World Downloader"
+authors = "terbin"
+description = '''
+Save server worlds to local singleplayer saves.
+'''
+logoFile = "assets/wdl/wdl.png"
+displayTest = "IGNORE_ALL_VERSION"
+
+[[mixins]]
+config = "wdl.mixins.common.json"
+
+[[dependencies.wdl]]
+modId = "neoforge"
+type = "required"
+versionRange = "[${neoforge_min_version},)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.wdl]]
+modId = "minecraft"
+type = "required"
+versionRange = "[${minecraft_version}]"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.wdl]]
+modId = "kotlinforforge"
+type = "required"
+versionRange = "[${kotlin_neoforge_min_version},)"
+ordering = "AFTER"
+side = "CLIENT"
