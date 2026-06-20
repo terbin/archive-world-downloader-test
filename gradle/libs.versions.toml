@@ -28,7 +28,7 @@ kotlin = "2.3.21"
 detekt = "1.23.8"
 ktlint-tool = "1.8.0"
 ktlint-gradle = "14.2.0"
-mod-publish-plugin = "2.0.0"
+mod-publish-plugin = "2.0.1"
 
 # Tests
 junit-jupiter = "5.14.4"
