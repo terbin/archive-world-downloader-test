@@ -109,7 +109,7 @@ dependencies {
     // JSpecify on the gametest source set so its package-info @NullMarked resolves; compileOnly is not
     // transitive across source sets. NullAway does not run here (test-scope, disabled above), so the marking
     // is documentary only, but it keeps the tree visibly consistent with main and test.
-    "gametestCompileOnly"("org.jspecify:jspecify:0.3.0")
+    "gametestCompileOnly"(libs.jspecify)
 }
 
 tasks.named<ProcessResources>("processResources") {

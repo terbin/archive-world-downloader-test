@@ -30,9 +30,13 @@ checkstyle {
 }
 
 // JUnit 5 for the subprojects that have tests (common, neoforge); applied uniformly here, so it is
-// inert on the test-less fabric subproject, whose test task stays NO-SOURCE.
+// inert on the test-less fabric subproject, whose test task stays NO-SOURCE. The BOM coordinate lives in
+// the version catalog (Dependabot currency); read via VersionCatalogsExtension since the `libs` accessor
+// is absent in precompiled script plugins (gradle/gradle#15383).
+val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
+
 dependencies {
-    testImplementation(platform("org.junit:junit-bom:5.13.4"))
+    testImplementation(platform(libs.findLibrary("junit-bom").get()))
     testImplementation("org.junit.jupiter:junit-jupiter")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }

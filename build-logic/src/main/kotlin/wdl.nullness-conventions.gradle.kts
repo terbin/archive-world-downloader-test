@@ -7,16 +7,22 @@ plugins {
     id("net.ltgt.errorprone")
 }
 
+// These coordinates live in the version catalog so Dependabot can track their currency; the type-safe
+// `libs` accessor is not generated inside precompiled script plugins (gradle/gradle#15383), so read them
+// back through VersionCatalogsExtension.
+val libs = extensions.getByType<VersionCatalogsExtension>().named("libs")
+
 dependencies {
     // JSpecify nullness annotations (@NullMarked, @Nullable). CLASS-retention and compile-only,
     // so nothing enters the runtime jar; supplied to both main and test compilation.
-    compileOnly("org.jspecify:jspecify:0.3.0")
-    testCompileOnly("org.jspecify:jspecify:0.3.0")
+    val jspecify = libs.findLibrary("jspecify").get()
+    compileOnly(jspecify)
+    testCompileOnly(jspecify)
 
     // Error Prone hosts NullAway; every other Error Prone check is disabled on the compile tasks
     // below, so this contributes the nullness checker and nothing that contends with Checkstyle.
-    "errorprone"("com.google.errorprone:error_prone_core:2.40.0")
-    "errorprone"("com.uber.nullaway:nullaway:0.13.0")
+    "errorprone"(libs.findLibrary("errorprone-core").get())
+    "errorprone"(libs.findLibrary("nullaway").get())
 }
 
 // NullAway runs as an Error Prone plugin, scoped to nullness only: disableAllChecks turns off every
