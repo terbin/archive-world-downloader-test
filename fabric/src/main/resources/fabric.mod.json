@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "wdl",
+  "version": "${version}",
+  "name": "Archive World Downloader",
+  "icon": {
+    "128": "assets/wdl/icon_128.png",
+    "512": "assets/wdl/icon.png"
+  },
+  "description": "Keep the multiplayer worlds you visit. As you explore, the mod saves the terrain, containers, mobs, and maps around you into a singleplayer world you can open offline. Everything comes from your own game, so nothing runs on the server.",
+  "authors": [
+    "terbin"
+  ],
+  "contact": {
+    "homepage": "https://modrinth.com/mod/${mod_id}",
+    "sources": "https://github.com/thearchive-world/archive-world-downloader",
+    "issues": "https://github.com/thearchive-world/archive-world-downloader/issues"
+  },
+  "license": "LGPL-3.0-or-later",
+  "environment": "client",
+  "accessWidener": "wdl.accesswidener",
+  "entrypoints": {
+    "client": [
+      "world.thearchive.wdl.fabric.WdlFabricClient"
+    ],
+    "modmenu": [
+      "world.thearchive.wdl.fabric.WdlFabricModMenu"
+    ]
+  },
+  "depends": {
+    "fabricloader": ">=${fabric_loader_version_min}",
+    "fabric-api": "*",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=${java_version}"
+  }
+}

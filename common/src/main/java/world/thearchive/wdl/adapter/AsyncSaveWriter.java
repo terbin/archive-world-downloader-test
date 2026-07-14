@@ -1,0 +1,441 @@
+package world.thearchive.wdl.adapter;
+
+import com.mojang.logging.LogUtils;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.function.BiConsumer;
+import java.util.function.Supplier;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.storage.SimpleRegionStorage;
+import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+
+import world.thearchive.wdl.core.SaveProgress;
+
+/**
+ * A single background thread that owns the captured world's region storages and drains submitted chunks
+ * to disk, so the client render thread never blocks on region I/O and never runs the heavy chunk serialize
+ * either. {@link #submitChunk} hands over a lazy
+ * encode-and-fold {@link Supplier} that the writer thread resolves (the deferred but deterministic encode
+ * of immutable, detached inputs); {@link #submitEntity} hands over a fully-encoded, immutable
+ * {@link CompoundTag}. Either way the writer thread is the sole owner of the {@link SimpleRegionStorage}s,
+ * the one-writer invariant the region {@code IOWorker} needs, and the reason only immutable or
+ * deferred-immutable work may cross the queue.
+ *
+ * <p>{@link #finish()} enqueues an end-of-stream marker; the writer drains the remaining tags,
+ * {@code synchronize(true)}s and closes each storage, runs the {@link Finalizer} (the band's level.dat
+ * write), closes the supplied {@link AutoCloseable} (the {@code LevelStorageAccess} holding the session
+ * lock), and completes the returned future with the per-target tallies (or the error that aborted it).
+ * The future is completed normally even on failure, so the caller polls it with one branch.
+ */
+final class AsyncSaveWriter {
+    private static final Logger LOGGER = LogUtils.getLogger();
+
+    /**
+     * Lazily opens a region storage on the writer thread; called once per (target, dimension) on its first tag.
+     * The dimension lets one writer follow the player across a portal, opening each dimension's storage on
+     * demand, so two same-position chunks in different dimensions never collide on one storage.
+     */
+    @FunctionalInterface
+    public interface StorageOpener {
+        SimpleRegionStorage open(ResourceKey<Level> dimension) throws Exception;
+    }
+
+    /** The best-effort pre-write step run before the drain opens any storage (the resume backup). */
+    @FunctionalInterface
+    public interface Preflight {
+        void run() throws Exception;
+    }
+
+    /**
+     * The on-disk step run on the writer thread after the storages are drained and closed (level.dat, then the
+     * captured maps and the completion record). It receives the writer's soft-failure tallies so the completion
+     * record can stamp the real clean-or-partial status; both are zero on a loss-free save.
+     */
+    @FunctionalInterface
+    public interface Finalizer {
+        void run(int chunksFailed, int entityChunksFailed) throws Exception;
+    }
+
+    /**
+     * The best-effort finish-time output step run after the storages and session lock have closed (the export
+     * zip). Returns the written zip's filename for the completion surfaces, or null when none was written.
+     */
+    @FunctionalInterface
+    public interface OutputFinalizer {
+        @Nullable
+        String run() throws Exception;
+    }
+
+    /**
+     * Per-target write tallies, plus any error that aborted the save (null on success). The region chunks are
+     * split into those new to the archive (no prior on disk) and those re-captured (merged with a prior copy on
+     * a resume), with {@code mergedContainers} the count of on-disk block containers whose contents carried
+     * forward; {@code entitiesCarriedForward} is the entity analog (a re-flushed entity-chunk's contents and
+     * unioned-in entities), a diagnostic that flags chunks re-flushed with partial sets. {@link #chunksWritten()}
+     * is the total the saved-world message reports. {@code zipFileName} is the export zip actually written on a
+     * clean save, or null (knob off, zip failed, or the save failed), so a completion surface never names a zip
+     * that is not on disk.
+     */
+    record SaveResult(int chunksNew, int chunksReCaptured, int mergedContainers, int chunksFailed,
+            int entityChunksWritten, int entityChunksFailed, int entitiesCarriedForward,
+            @Nullable String zipFileName, @Nullable Throwable error) {
+        public boolean failed() {
+            return error != null;
+        }
+
+        /** Region chunks written this session, new plus re-captured (the archive headline minus the prior count). */
+        public int chunksWritten() {
+            return chunksNew + chunksReCaptured;
+        }
+    }
+
+    private enum Target {
+        REGION,
+        ENTITIES
+    }
+
+    private sealed interface Task permits WriteTask, RewriteTask, ScanTask, RunTask, FinalizeTask {}
+
+    private record WriteTask(Target target, ResourceKey<Level> dimension, ChunkPos pos,
+            Supplier<CompoundTag> encode) implements Task {}
+
+    private record RewriteTask(ResourceKey<Level> dimension, ChunkPos pos,
+            RegionChunkWriter.ChunkRewrite rewrite) implements Task {}
+
+    private record ScanTask(Target target, ResourceKey<Level> dimension, ChunkPos pos) implements Task {}
+
+    private record RunTask(Runnable action) implements Task {}
+
+    private record FinalizeTask() implements Task {
+        static final FinalizeTask INSTANCE = new FinalizeTask();
+    }
+
+    private final StorageOpener regionOpener;
+    private final StorageOpener entitiesOpener;
+    private final Preflight preflight;
+    private final Finalizer finalizer;
+    private final OutputFinalizer outputs;
+    private final AutoCloseable access;
+    private final SaveProgress progress;
+    private final BlockingQueue<Task> queue = new LinkedBlockingQueue<>();
+    private final CompletableFuture<SaveResult> result = new CompletableFuture<>();
+    private final Thread thread;
+
+    // Total write tasks handed over so far, the denominator of the HUD's chunk-drain bar. Incremented on the
+    // main thread at submit and read on the writer thread, hence volatile; only the main thread writes it.
+    private volatile long submitted;
+
+    // The recovered-coverage observer, or null on a fresh download. A passive outline side-channel run from the
+    // read-only resume scan (scanResumeChunk), entirely off the chunk write path, so it can never affect a write.
+    // Set on the main thread before the first submit, read on the writer thread.
+    private volatile @Nullable BiConsumer<ResourceKey<Level>, CompoundTag> resumeReadObserver;
+
+    // The entities-store recovered observer, the entity sibling of resumeReadObserver: fed the prior on-disk
+    // entity chunk by an entities-targeted resume scan, off the chunk write path. Same threading discipline.
+    private volatile @Nullable BiConsumer<ResourceKey<Level>, CompoundTag> resumeEntityReadObserver;
+
+    /**
+     * The three writer-thread steps run around the drain, in lifecycle order: {@code preflight} before any chunk
+     * is written into the folder (the pre-merge resume backup), {@code finalizer} after the drain while the
+     * folder is open (the band's level.dat write), and {@code outputs} after the storages and session lock have
+     * closed (the export zip). {@code preflight} and {@code outputs} are best-effort: a throw
+     * from either is caught and logged, never failing the save, so a zip failure can never endanger the openable
+     * folder. A {@code finalizer} throw aborts the save the usual way (it is the level.dat write).
+     */
+    public AsyncSaveWriter(StorageOpener regionOpener, StorageOpener entitiesOpener, Preflight preflight,
+            Finalizer finalizer, OutputFinalizer outputs, AutoCloseable access, SaveProgress progress) {
+        this.regionOpener = regionOpener;
+        this.entitiesOpener = entitiesOpener;
+        this.preflight = preflight;
+        this.finalizer = finalizer;
+        this.outputs = outputs;
+        this.access = access;
+        this.progress = progress;
+        this.thread = new Thread(this::run, "wdl-save-writer");
+        this.thread.setDaemon(true);
+        this.thread.start();
+    }
+
+    /**
+     * Set the observer each {@link #submitResumeScan} hands its on-disk chunk and dimension, for the outline's
+     * recovered-coverage scan. Call on the main thread before the first submit; the observer runs on
+     * the writer thread, which owns the on-disk read, entirely off the chunk write path.
+     */
+    public void observeResumeReads(BiConsumer<ResourceKey<Level>, CompoundTag> observer) {
+        this.resumeReadObserver = observer;
+    }
+
+    /**
+     * Set the observer each {@link #submitEntityResumeScan} hands its on-disk entity chunk and dimension, for the
+     * outline's recovered-entity scan. The entity sibling of {@link #observeResumeReads}; same threading rules.
+     */
+    public void observeEntityResumeReads(BiConsumer<ResourceKey<Level>, CompoundTag> observer) {
+        this.resumeEntityReadObserver = observer;
+    }
+
+    /**
+     * Enqueue a read-only scan of {@code dimension}'s on-disk chunk at {@code pos} for recovered coverage: the
+     * writer reads the prior chunk it owns and reports it to the observer without writing, so a resumed
+     * chunk's prior-captured positions are known while it is still in view, not only when it later flushes. Call
+     * on the main thread; a no-op when no observer is set. Self-gating on a fresh download (the caller scans only
+     * on a resume), and the read returns empty for any chunk with no prior.
+     */
+    public void submitResumeScan(ResourceKey<Level> dimension, ChunkPos pos) {
+        queue.add(new ScanTask(Target.REGION, dimension, pos));
+    }
+
+    /**
+     * Enqueue a read-only scan of {@code dimension}'s on-disk entity chunk at {@code pos} for recovered coverage,
+     * the entity sibling of {@link #submitResumeScan}: the writer reads the prior entities chunk it owns and
+     * reports it to the entity observer without writing. Call on the main thread; a no-op when no entity observer
+     * is set, and the read returns empty for any chunk with no prior.
+     */
+    public void submitEntityResumeScan(ResourceKey<Level> dimension, ChunkPos pos) {
+        queue.add(new ScanTask(Target.ENTITIES, dimension, pos));
+    }
+
+    /**
+     * Enqueue an off-render-thread action to run on the writer thread, in order with the chunk drain (the
+     * XaeroPlus overlay's resume prior-coverage seed). It reads region headers raw without opening a
+     * storage handle, so it never contends with the writer's own region stores; a throw is caught and logged,
+     * never aborting the save. Call on the main thread before {@link #finish}; it runs before the finalize.
+     */
+    public void submit(Runnable action) {
+        queue.add(new RunTask(action));
+    }
+
+    /**
+     * Enqueue a lazy encode-and-fold thunk for {@code dimension}'s {@code region/} storage (main thread). The
+     * writer thread resolves {@code encode} (the heavy chunk serialize plus the container/lectern fold), so it
+     * must close over only immutable, detached inputs the writer then solely owns (the snapshot, the drained
+     * holders, the per-band codec/sinks, the frozen registries).
+     */
+    public void submitChunk(ResourceKey<Level> dimension, ChunkPos pos, Supplier<CompoundTag> encode) {
+        submitted++;
+        queue.add(new WriteTask(Target.REGION, dimension, pos, encode));
+    }
+
+    /**
+     * Enqueue a read-modify-write of {@code dimension}'s already-written {@code region/} chunk at {@code pos} (main
+     * thread): the writer reads the on-disk chunk, applies {@code rewrite} to fold detached open-time holders onto
+     * its block entities, and writes it back. The recovery path for a container or lectern opened in a chunk that
+     * had already flushed and left the keep-hot buffer; {@code rewrite} must close over only immutable, detached
+     * data the writer then solely owns (the drained holders, the per-band sinks).
+     */
+    public void submitChunkRewrite(ResourceKey<Level> dimension, ChunkPos pos, RegionChunkWriter.ChunkRewrite rewrite) {
+        submitted++;
+        queue.add(new RewriteTask(dimension, pos, rewrite));
+    }
+
+    /**
+     * Enqueue an encoded entity-chunk tag for {@code dimension}'s {@code entities/} storage (main thread). The
+     * writer thread owns {@code tag} after this call; the caller must not mutate it afterward.
+     */
+    public void submitEntity(ResourceKey<Level> dimension, ChunkPos pos, CompoundTag tag) {
+        submitted++;
+        queue.add(new WriteTask(Target.ENTITIES, dimension, pos, () -> tag));
+    }
+
+    /**
+     * Signal end-of-stream; the writer drains, finalizes, closes, and completes the returned future. Call
+     * after the last submit: any {@link #submitChunk}/{@link #submitEntity} after this marker is silently
+     * dropped (the writer loop has already exited).
+     */
+    public CompletableFuture<SaveResult> finish() {
+        queue.add(FinalizeTask.INSTANCE);
+        return result;
+    }
+
+    /** The completion future, polled on the main thread (never completed exceptionally). */
+    public CompletableFuture<SaveResult> result() {
+        return result;
+    }
+
+    private void run() {
+        // One storage per dimension, opened on demand: a session that follows the player across a portal writes
+        // each dimension's chunks/entities to its own vanilla folder (overworld region/, nether DIM-1/, ...).
+        Map<ResourceKey<Level>, SimpleRegionStorage> regions = new LinkedHashMap<>();
+        Map<ResourceKey<Level>, SimpleRegionStorage> entities = new LinkedHashMap<>();
+        int chunksNew = 0;
+        int chunksReCaptured = 0;
+        int mergedContainers = 0;
+        int chunksFailed = 0;
+        int entityChunksWritten = 0;
+        int entityChunksFailed = 0;
+        int entitiesCarriedForward = 0;
+        @Nullable
+        Throwable error = null;
+        try {
+            // The pre-merge safety copy runs before the drain opens any storage, so a resume is backed up before
+            // it modifies the folder. Best-effort: a failed backup never aborts the save.
+            bestEffort(preflight, "the resume backup");
+            long drained = 0;
+            Task next;
+            while (!((next = queue.take()) instanceof FinalizeTask)) {
+                if (next instanceof ScanTask scan) {
+                    scanResumeChunk(scan, regions, entities);
+                    continue;
+                }
+                if (next instanceof RunTask run) {
+                    try {
+                        run.action().run();
+                    } catch (RuntimeException e) {
+                        LOGGER.warn("the overlay resume scan failed; the save is unaffected", e);
+                    }
+                    continue;
+                }
+                if (next instanceof RewriteTask rewrite) {
+                    progress.chunks(++drained, submitted);
+                    SimpleRegionStorage region = open(regions, rewrite.dimension(), regionOpener);
+                    mergedContainers += RegionChunkWriter.rewriteExisting(region, rewrite.pos(), rewrite.rewrite());
+                    continue;
+                }
+                WriteTask task = (WriteTask) next;
+                progress.chunks(++drained, submitted); // both REGION and ENTITIES drain under the one chunks phase
+                CompoundTag tag;
+                try {
+                    tag = task.encode().get(); // encode + stage-(a) fold on this thread (a no-op for entities)
+                } catch (RuntimeException e) {
+                    // Per-chunk isolation, the existing discipline (captureLoadedChunks / RegionChunkWriter): one
+                    // chunk's deferred encode throwing must not abort the stream. Count it failed and move on.
+                    LOGGER.warn("Skipping chunk {} - encode failed", task.pos(), e);
+                    if (task.target() == Target.REGION) {
+                        chunksFailed++;
+                    } else {
+                        entityChunksFailed++;
+                    }
+                    continue;
+                }
+                if (task.target() == Target.REGION) {
+                    SimpleRegionStorage region = open(regions, task.dimension(), regionOpener);
+                    // Resume read-merge: a chunk with no prior on disk is new; one with a prior is re-captured
+                    // and its on-disk container contents carry forward. A fresh download
+                    // reads empty for every chunk, so they are all new at no carry-forward cost.
+                    RegionChunkWriter.MergeWriteResult merged = RegionChunkWriter.writeMerging(region, task.pos(), tag,
+                            ChunkMerge::merge);
+                    switch (merged.outcome()) {
+                        case WRITTEN_NEW -> chunksNew++;
+                        case WRITTEN_RECAPTURED -> {
+                            chunksReCaptured++;
+                            mergedContainers += merged.mergeBacks();
+                        }
+                        case FAILED -> chunksFailed++;
+                        case PRESERVED -> {}
+                    }
+                } else {
+                    SimpleRegionStorage entityStore = open(entities, task.dimension(), entitiesOpener);
+                    // The entities target read-merges too: a re-captured entity-chunk carries forward each on-disk
+                    // vehicle's contents AND every on-disk entity the fresh capture lacks (EntityMerge unions, so
+                    // a partial re-flush adds to rather than overwrites the prior set). Counted separately from
+                    // block containers: a non-zero tally means chunks were re-flushed with partial sets (the
+                    // condition that silently lost entities before the union).
+                    RegionChunkWriter.MergeWriteResult merged = RegionChunkWriter.writeMerging(entityStore,
+                            task.pos(), tag, EntityMerge::merge);
+                    switch (merged.outcome()) {
+                        case WRITTEN_NEW, WRITTEN_RECAPTURED -> {
+                            entityChunksWritten++;
+                            entitiesCarriedForward += merged.mergeBacks();
+                        }
+                        case FAILED -> entityChunksFailed++;
+                        case PRESERVED -> {}
+                    }
+                }
+            }
+            for (SimpleRegionStorage region : regions.values()) {
+                region.synchronize(true).join();
+            }
+            for (SimpleRegionStorage entityStore : entities.values()) {
+                entityStore.synchronize(true).join();
+            }
+            finalizer.run(chunksFailed, entityChunksFailed); // level.dat, maps, and the completion record
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            error = e;
+        } catch (Throwable t) {
+            error = t;
+        } finally {
+            regions.values().forEach(AsyncSaveWriter::closeQuietly);
+            entities.values().forEach(AsyncSaveWriter::closeQuietly);
+            closeQuietly(access);
+        }
+        // The finalize-time output (the export zip) runs only after the folder is fully written and closed, and
+        // only on a clean save: a failed save must not be zipped. Best-effort, so a zip failure never turns a
+        // successful save into a reported failure.
+        String zipFileName = null;
+        if (error == null) {
+            zipFileName = bestEffortOutput(outputs, "the export zip");
+        }
+        result.complete(new SaveResult(chunksNew, chunksReCaptured, mergedContainers, chunksFailed,
+                entityChunksWritten, entityChunksFailed, entitiesCarriedForward, zipFileName, error));
+    }
+
+    /**
+     * Writer thread: read {@code scan}'s on-disk chunk from the target storage this writer owns (region/ or
+     * entities/) and hand it to that target's recovered-coverage observer without writing. Isolated: a failure is
+     * logged and never touches a chunk write.
+     */
+    private void scanResumeChunk(ScanTask scan, Map<ResourceKey<Level>, SimpleRegionStorage> regions,
+            Map<ResourceKey<Level>, SimpleRegionStorage> entities) {
+        boolean region = scan.target() == Target.REGION;
+        BiConsumer<ResourceKey<Level>, CompoundTag> observer = region ? resumeReadObserver : resumeEntityReadObserver;
+        if (observer == null) {
+            return;
+        }
+        StorageOpener opener = region ? regionOpener : entitiesOpener;
+        Map<ResourceKey<Level>, SimpleRegionStorage> open = region ? regions : entities;
+        try {
+            SimpleRegionStorage storage = open(open, scan.dimension(), opener);
+            storage.read(scan.pos()).join().ifPresent(onDisk -> observer.accept(scan.dimension(), onDisk));
+        } catch (Exception e) {
+            LOGGER.warn("Chunk {} recovered-coverage scan failed", scan.pos(), e);
+        }
+    }
+
+    /** Run a best-effort writer-thread step (the resume backup); a throw is logged, never fatal. */
+    private static void bestEffort(Preflight step, String what) {
+        try {
+            step.run();
+        } catch (Throwable t) {
+            LOGGER.warn("a finalize step failed ({}); the openable save is unaffected", what, t);
+        }
+    }
+
+    /** As {@link #bestEffort}, for the output step: a throw is logged and reports no written zip. */
+    private static @Nullable String bestEffortOutput(OutputFinalizer step, String what) {
+        try {
+            return step.run();
+        } catch (Throwable t) {
+            LOGGER.warn("a finalize step failed ({}); the openable save is unaffected", what, t);
+            return null;
+        }
+    }
+
+    /** The storage for {@code dimension}, opened (and cached) on its first tag via {@code opener}. */
+    private static SimpleRegionStorage open(Map<ResourceKey<Level>, SimpleRegionStorage> open,
+            ResourceKey<Level> dimension, StorageOpener opener) throws Exception {
+        SimpleRegionStorage storage = open.get(dimension);
+        if (storage == null) {
+            storage = opener.open(dimension);
+            open.put(dimension, storage);
+        }
+        return storage;
+    }
+
+    private static void closeQuietly(@Nullable AutoCloseable resource) {
+        if (resource == null) {
+            return;
+        }
+        try {
+            resource.close();
+        } catch (Exception e) {
+            LOGGER.warn("failed to close a save resource", e);
+        }
+    }
+}

@@ -1,0 +1,104 @@
+name: Release (Modrinth + GitHub)
+
+# Publishes a tagged release. The tag is the version core plus the MC build-metadata, e.g. `1.0.0+1.21.11`
+# or `1.0.0+26.2` (mirrors the jar name archive-wdl-<loader>-<mod_version>+<minecraft_version>.jar). The
+# published version comes from gradle.properties (mod_version + minecraft_version via wdl.java-conventions),
+# NOT from the tag, so the flow is bump-then-tag: set mod_version to the release value (drop -SNAPSHOT),
+# commit, then tag that commit and push the tag. The guard step below fails the run unless the pushed tag
+# equals that built version, so a stale -SNAPSHOT can't be published and createRelease (tagName defaults to
+# the version) can't mint a tag that differs from the one you pushed.
+#
+# `publishMods` uploads the Fabric and NeoForge jars to Modrinth and creates one GitHub release carrying
+# both. It is NOT atomic across the three publish tasks (:fabric:publishModrinth, :fabric:publishGithub,
+# :neoforge:publishModrinth): if one fails after another has already succeeded, a naive re-run re-creates a
+# duplicate Modrinth version and createRelease 422s on the now-existing tag. To retry cleanly, first delete
+# the partial Modrinth version(s) and the GitHub release, then re-push. A first-run dry run (PUBLISH_DRY_RUN=1
+# passed to publishMods) validates coordinates without uploading. Requires repository secrets MODRINTH_TOKEN
+# (the built-in GITHUB_TOKEN covers the GitHub release). CurseForge is pinned but off (see the loader scripts).
+on:
+  push:
+    tags:
+      # Semver core + literal '+' + any MC build-metadata (1.21.11, 26.2, ...). The core gates this to a
+      # real release tag; the metadata is left open so every MC band the release targets matches.
+      - '[0-9]+.[0-9]+.[0-9]+\+*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  # Never cancel a release once it has started (a partial publish is the messy state described above).
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      # Fail fast unless the pushed tag equals the version the build will publish (mod_version + MC metadata).
+      # Guards the bump-then-tag flow: a tag pushed before dropping -SNAPSHOT (or against the wrong MC pin)
+      # stops here instead of publishing a mislabelled STABLE version and minting a divergent release tag.
+      - name: Guard - pushed tag must equal the built version
+        run: |
+          BUILT=$(./gradlew -q :fabric:printVersion | sed -n 's/^PROJECT_VERSION=//p')
+          echo "pushed tag: ${{ github.ref_name }}"
+          echo "built version: ${BUILT}"
+          if [ "${{ github.ref_name }}" != "${BUILT}" ]; then
+            echo "::error::Pushed tag '${{ github.ref_name }}' != built version '${BUILT}'. Bump mod_version (drop -SNAPSHOT) and match the MC pin before tagging."
+            exit 1
+          fi
+
+      - name: Build
+        run: ./gradlew build --stacktrace
+
+      - name: Generate changelog
+        id: changelog
+        uses: mikepenz/release-changelog-builder-action@v6
+        with:
+          mode: "COMMIT"
+          configurationJson: |
+            {
+              "template": "#{{CHANGELOG}}",
+              "commit_template": "- #{{TITLE}} (`#{{MERGE_SHA}}`)",
+              "categories": [
+                { "title": "## Features", "labels": ["feat"] },
+                { "title": "## Fixes", "labels": ["fix"] },
+                { "title": "## Build", "labels": ["build"] },
+                { "title": "## CI", "labels": ["ci"] },
+                { "title": "## Reverts", "labels": ["revert"] },
+                { "title": "## Other", "labels": [] }
+              ],
+              "label_extractor": [
+                {
+                  "pattern": "^(feat|fix|build|ci|chore|revert|docs|refactor|test|perf|style)(\\(.*\\))?(!)?: ",
+                  "on_property": "title",
+                  "target": "$1"
+                }
+              ]
+            }
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # publishMods uploads both loader jars to Modrinth and creates the single GitHub release that carries
+      # them, so no separate upload-artifact step is needed (the release IS the durable artifact store).
+      - name: Publish to Modrinth and GitHub
+        run: ./gradlew publishMods
+        env:
+          MODRINTH_TOKEN: ${{ secrets.MODRINTH_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CHANGELOG: ${{ steps.changelog.outputs.changelog }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}

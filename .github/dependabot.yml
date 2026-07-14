@@ -1,0 +1,49 @@
+# Dependabot keeps the two dependency classes it can bump SAFELY current: the GitHub Actions used by the
+# workflows, and the plain-semver Gradle build plugins in gradle/libs.versions.toml. Everything Minecraft-
+# coupled is deliberately excluded (see the gradle `ignore` block): those coordinates carry a +band suffix or a
+# per-band snapshot value (the design's §9 table) that Dependabot would resolve to the wrong band, so they stay
+# human-curated in gradle.properties. PRs target `dev` (the rolling development branch that carries the build),
+# not the default branch.
+version: 2
+updates:
+  # Workflow actions: checkout / setup-java / gradle-actions. Grouped into one PR per run so a routine bump of
+  # all three is a single review, not three.
+  - package-ecosystem: github-actions
+    directory: "/"
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+
+  # Gradle build plugins (fabric-loom, net.neoforged.moddev, spotless, gradle-errorprone-plugin) and the
+  # build-logic test/nullness libraries. The Minecraft runtime + mod coordinates are ignored below because
+  # each is band-coupled and must be bumped by hand against the §9 band table, re-verifying it resolves.
+  - package-ecosystem: gradle
+    directory: "/"
+    target-branch: dev
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      gradle-build-plugins:
+        patterns:
+          - "*"
+    ignore:
+      # Modrinth-hosted soft-dependencies (XaeroPlus, ModMenu): XaeroPlus's version embeds a +<loader>-<mc>
+      # band suffix that is not semver, so an automated bump would cross bands.
+      - dependency-name: "maven.modrinth:*"
+      # Fabric loader + API: the loader tracks a runtime floor and the API version embeds +<mc>; both are
+      # pinned to the target band in gradle.properties.
+      - dependency-name: "net.fabricmc:*"
+      - dependency-name: "net.fabricmc.fabric-api:*"
+      # Parchment mappings: the artifact name embeds the MC version and the version is a dated mappings stamp,
+      # neither of which Dependabot can bump coherently.
+      - dependency-name: "org.parchmentmc.data:*"
