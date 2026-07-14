@@ -186,10 +186,14 @@ class MapManifestTest {
     @Test
     void aNegativeSchemaFieldDiscardsTheFile(@TempDir Path directory) throws IOException {
         // The schema field must be non-negative; a negative value is corrupt (it collides with the parse-error
-        // sentinel), so the counter beside it is never adopted.
+        // sentinel), so the file is discarded whole: neither the counter beside it nor its entries are read. The
+        // entry line and the size assertion are what separate the discard from a counter of 0 read off a
+        // well-formed header, which would leave nextArchiveId 0 too but keep the entry.
         Path file = directory.resolve("map-ids");
-        Files.write(file, "-1\t5".getBytes(StandardCharsets.UTF_8));
-        assertEquals(0, MapManifest.load(file).nextArchiveId());
+        Files.write(file, ("-1\t5\n" + HASH_P + "\t2").getBytes(StandardCharsets.UTF_8));
+        MapManifest manifest = MapManifest.load(file);
+        assertEquals(0, manifest.size(), "a negative schema field yields an empty manifest, not a partial read");
+        assertEquals(0, manifest.nextArchiveId(), "and no counter is adopted from the corrupt header");
     }
 
     @Test

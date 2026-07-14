@@ -155,4 +155,39 @@ class EntityContainerStashMergeTest {
         assertEquals(0, merged, "a wrong-type UUID decodes to an error result, not a throw -> skipped");
         assertTrue(stash.containsKey(UUID_A));
     }
+
+    @Test
+    void mergeEntityStashCountsThrowingMergeAsFailedButStillDrains() {
+        // A band merge that throws between the chunk flush and finish() must be isolated: the vehicle's items are
+        // lost, its stash entry is still drained, and the loss is counted so the caller reports a partial save
+        // honestly instead of a clean one.
+        ContainerSink throwingSink = new ContainerSink() {
+            @Override
+            public CompoundTag captureItems(NonNullList<ItemStack> items, RegistryAccess registries) {
+                throw new AssertionError("the failure path never serializes items");
+            }
+
+            @Override
+            public CompoundTag merge(CompoundTag blockEntityTag, CompoundTag capturedItemsHolder) {
+                throw new IllegalStateException("a band merge blew up");
+            }
+        };
+        CompoundTag chunkTag = entitiesChunkTag(entityTag("minecraft:chest_minecart", UUID_A));
+        Map<UUID, CompoundTag> stash = new LinkedHashMap<>();
+        stash.put(UUID_A, new CompoundTag());
+
+        MergeTally tally = EntityContainerMerge.mergeEntityStash(throwingSink, chunkTag, stash);
+
+        assertEquals(0, tally.merged(), "a throwing merge fills nothing");
+        assertEquals(1, tally.failed(), "and the lost vehicle is counted for the honest partial-save report");
+        assertFalse(stash.containsKey(UUID_A), "the entry is still drained before the merge is attempted");
+    }
+
+    @Test
+    void mergeEntityStashOnAnEmptyStashReturnsZeroTallyNotNull() {
+        CompoundTag chunkTag = entitiesChunkTag(entityTag("minecraft:chest_minecart", UUID_A));
+        MergeTally tally = EntityContainerMerge.mergeEntityStash(containerSink, chunkTag, new LinkedHashMap<>());
+        assertEquals(0, tally.merged(), "an empty stash merges nothing");
+        assertEquals(0, tally.failed(), "and loses nothing");
+    }
 }

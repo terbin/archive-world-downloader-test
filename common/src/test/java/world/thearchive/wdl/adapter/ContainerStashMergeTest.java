@@ -93,4 +93,32 @@ class ContainerStashMergeTest {
         assertFalse(findByPos(chunkTag.getListOrEmpty("block_entities"), 2, 64, 1).contains("Items"),
                 "the unrelated chest is left alone");
     }
+
+    @Test
+    void mergeChunkStashCountsThrowingMergeAsFailedButStillDrains() {
+        // A band merge that throws must be isolated: the block's items are lost, the entry is still drained (its
+        // chunk is leaving memory, so it cannot wait for a retry), and the loss is counted so the caller reports a
+        // partial save honestly instead of a clean one.
+        ContainerSink throwingSink = new ContainerSink() {
+            @Override
+            public CompoundTag captureItems(NonNullList<ItemStack> items, RegistryAccess registries) {
+                throw new AssertionError("the failure path never serializes items");
+            }
+
+            @Override
+            public CompoundTag merge(CompoundTag blockEntityTag, CompoundTag capturedItemsHolder) {
+                throw new IllegalStateException("a band merge blew up");
+            }
+        };
+        BlockPos chestPos = new BlockPos(10, 70, 20);
+        CompoundTag chunkTag = chunkTagWith(blockEntity("minecraft:chest", 10, 70, 20));
+        Map<BlockPos, CompoundTag> stash = new LinkedHashMap<>();
+        stash.put(chestPos, new CompoundTag()); // an empty holder makes no type claim, so the merge is reached
+
+        MergeTally tally = ContainerMerge.mergeChunkStash(throwingSink, chunkTag, new ChunkPos(chestPos), stash);
+
+        assertEquals(0, tally.merged(), "a throwing merge folds in nothing");
+        assertEquals(1, tally.failed(), "and the loss is counted for the honest partial-save report");
+        assertFalse(stash.containsKey(chestPos), "the entry is still drained: its chunk is leaving memory");
+    }
 }
