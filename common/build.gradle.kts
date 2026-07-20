@@ -87,8 +87,14 @@ pitest {
     // Every common test is a candidate killer; PIT's coverage analysis selects the ones that touch each
     // mutated line. This is NOT the plugin default (which mirrors targetClasses by name and would miss a
     // killer whose test name does not match the class under test, e.g. EntityContainerMerge is pinned by
-    // EntityContainerStashMergeTest, a name PIT would never derive from the class).
-    targetTests.set(listOf("world.thearchive.wdl.*"))
+    // EntityContainerStashMergeTest, a name PIT would never derive from the class). The *Test suffix is
+    // load-bearing, not decoration: PIT loads every class this glob matches to discover its test units, and a
+    // bare world.thearchive.wdl.* also matches production classes. A production class that names a compile-only
+    // type (the compat/ bindings name JourneyMap and XaeroPlus API types absent at test runtime) then throws
+    // NoClassDefFoundError during discovery, which PIT counts as a non-green baseline and aborts the whole run.
+    // Anchoring on *Test keeps the discovery set to actual test classes (all of ours end in Test; no production
+    // class does), which is exactly the candidate-killer set with no production class swept in.
+    targetTests.set(listOf("world.thearchive.wdl.*Test"))
 
     // Four methods suppress five classified-equivalent-or-uncoverable mutants at method granularity (the only
     // mutants no portable test can kill; addDiscInto covers two symmetric-offset mutants under one reason). All

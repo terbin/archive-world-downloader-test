@@ -292,4 +292,21 @@ class CoveredChunkIndexTest {
         index.recompute("minecraft:overworld", 3);
         assertTrue(index.version() > v1, "recompute bumps the version (it runs with the trail recorded above)");
     }
+
+    @Test
+    void versionRisesOnAddAllAndClear() {
+        // addAll and clear are coverage mutators too, and each bumps the version as its first statement, before any
+        // early return. An empty addAll batch returns early yet must still bump, so a stale reader is not pinned to a
+        // count that a later non-empty batch under the same version would silently extend.
+        CoveredChunkIndex index = new CoveredChunkIndex();
+        long v0 = index.version();
+        index.addAll("minecraft:overworld", new long[0]);
+        long v1 = index.version();
+        assertTrue(v1 > v0, "addAll bumps the version before its empty-batch early return");
+        index.addAll("minecraft:overworld", new long[] { 5L });
+        long v2 = index.version();
+        assertTrue(v2 > v1, "a non-empty addAll bumps the version");
+        index.clear();
+        assertTrue(index.version() > v2, "clear bumps the version");
+    }
 }

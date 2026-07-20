@@ -1,8 +1,11 @@
 package world.thearchive.wdl.core;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
 import org.junit.jupiter.api.Test;
 
 class ChunkRectangleReducerTest {
@@ -168,5 +171,93 @@ class ChunkRectangleReducerTest {
         ChunkRectangleReducer.ToneRects tones = ChunkRectangleReducer.coarsenTones(saved, covered, 1);
         assertEquals(0, tones.covered.length, "a partially-saved cell never draws covered");
         assertTrue(tones.suspect.length > 0, "its covered majority still draws suspect");
+    }
+
+    @Test
+    void reduceCoalescesThreeRowTallRunIntoOneRectangle() {
+        // A one-wide column three rows tall must coalesce into a single tall rectangle. Two rows cannot tell a
+        // downward scan from an upward one; three rows pin that the vertical walk advances through every row.
+        long[] column = { at(5, 0), at(5, 1), at(5, 2) };
+        assertArrayEquals(new int[] { 5, 0, 5, 2 }, ChunkRectangleReducer.reduce(column));
+    }
+
+    @Test
+    void reduceCoalescesTheMatchingRunWhenTheLowerRowHasSeveralRuns() {
+        // The upper row's single run must coalesce with the identical run in the lower row, not with whichever run
+        // happens to be first there. The lower row's leading run sits at a different x, so a first-run shortcut
+        // would consume it by mistake and drop its own rectangle.
+        long[] chunks = { at(5, 0), at(6, 0), at(0, 1), at(1, 1), at(5, 1), at(6, 1) };
+        int[] expected = { 0, 1, 1, 1, 5, 0, 6, 1 };
+        assertArrayEquals(expected, normalized(ChunkRectangleReducer.reduce(chunks)));
+    }
+
+    @Test
+    void coarsenTonesOnEmptySavedReturnsEmptyTones() {
+        ChunkRectangleReducer.ToneRects tones = ChunkRectangleReducer.coarsenTones(new long[0], new long[0], 4);
+        assertNotNull(tones);
+        assertEquals(0, tones.covered.length);
+        assertEquals(0, tones.suspect.length);
+    }
+
+    @Test
+    void coarsenTonesPlacesCellsByExactCoordinatesOffOriginWiderThanTall() {
+        // Off-origin, x-extent dominant. Off-origin makes subtracting the minimum distinguishable from adding it,
+        // and an x-wider-than-tall extent puts the x span in control of the cell size; the exact rectangle corners
+        // then pin the cell size and each cell's placement, not merely the cell count. Eight wide by two tall over
+        // cap 4 gives per-axis 2 and cell 4, so the strip splits into two 4-wide cells, each partly saved (eight of
+        // sixteen slots), so both draw suspect and none covered.
+        long[] saved = new long[16];
+        int s = 0;
+        for (int x = -20; x <= -13; x++) {
+            for (int z = -6; z <= -5; z++) {
+                saved[s++] = at(x, z);
+            }
+        }
+        ChunkRectangleReducer.ToneRects tones = ChunkRectangleReducer.coarsenTones(saved, new long[0], 4);
+        assertEquals(0, tones.covered.length, "no cell is fully saved, so none draws covered");
+        int[] expectedSuspect = { -20, -6, -17, -3, -16, -6, -13, -3 };
+        assertArrayEquals(expectedSuspect, normalized(tones.suspect));
+    }
+
+    @Test
+    void coarsenTonesPlacesCellsByExactCoordinatesOffOriginTallerThanWide() {
+        // The mirror of the x-dominant case: a taller-than-wide extent puts the z span in control of the cell size,
+        // so the z-axis arithmetic is exercised as the deciding term rather than the one Math.max discards.
+        long[] saved = new long[16];
+        int s = 0;
+        for (int x = -6; x <= -5; x++) {
+            for (int z = -20; z <= -13; z++) {
+                saved[s++] = at(x, z);
+            }
+        }
+        ChunkRectangleReducer.ToneRects tones = ChunkRectangleReducer.coarsenTones(saved, new long[0], 4);
+        assertEquals(0, tones.covered.length, "no cell is fully saved, so none draws covered");
+        int[] expectedSuspect = { -6, -20, -3, -17, -6, -16, -3, -13 };
+        assertArrayEquals(expectedSuspect, normalized(tones.suspect));
+    }
+
+    @Test
+    void coarsenTonesDrawsNothingForFullyCoveredButPartiallySavedCell() {
+        // Every saved chunk in the cell is covered, but the cell is not fully saved, so it is neither a covered cell
+        // (which demands a full cell) nor a suspect cell (which demands a saved-not-covered chunk): it draws nothing.
+        // The suspect test is a strict inequality, so an equal saved and covered count must not tip into suspect.
+        long[] saved = { at(0, 0), at(0, 1), at(1, 0) };
+        long[] covered = { at(0, 0), at(0, 1), at(1, 0) };
+        ChunkRectangleReducer.ToneRects tones = ChunkRectangleReducer.coarsenTones(saved, covered, 1);
+        assertEquals(0, tones.covered.length, "a cell missing a saved slot never draws covered");
+        assertEquals(0, tones.suspect.length, "a cell whose every saved chunk is covered draws no suspect");
+    }
+
+    private static int[] normalized(int[] rects) {
+        int[][] byCorner = new int[rects.length / 4][4];
+        for (int i = 0; i < byCorner.length; i++) {
+            System.arraycopy(rects, i * 4, byCorner[i], 0, 4);
+        }
+        Arrays.sort(byCorner, (a, b) -> a[0] != b[0] ? Integer.compare(a[0], b[0]) : Integer.compare(a[1], b[1]));
+        int[] out = new int[rects.length];
+        for (int i = 0; i < byCorner.length; i++) {
+            System.arraycopy(byCorner[i], 0, out, i * 4, 4);
+        }
+        return out;
     }
 }
