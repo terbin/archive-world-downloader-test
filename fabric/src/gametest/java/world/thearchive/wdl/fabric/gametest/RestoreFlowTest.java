@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
 import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.fabricmc.fabric.api.client.gametest.v1.context.TestSingleplayerContext;
@@ -222,20 +223,27 @@ public class RestoreFlowTest implements FabricClientGameTest {
         beginCase(context, saves, folder, "");
         capture(context, folder);
         try (RestoreFixtures.LockedAside aside = RestoreFixtures.craftLockedTornAttempt(saves, folder)) {
-            ScreenDriver.openDownloads(context);
-            Check.that(context.computeOnClient(client -> Wdl.state()) == CaptureState.RESTORING
-                    && context.computeOnClient(client -> Wdl.restoringFolderName()) == null,
-                    "the deferred sweep must show the folder-less restoring label on screen open");
-            Check.that(hasWidgetText(context, resolved("wdl.screen.downloads.restoring_sweep")),
-                    "the restoring label must be the sweep-cleanup line");
-
+            // The screen-open sweep runs on a worker and the RESTORING flip is the single-flight guard held only
+            // for that run, so a bare read would race the worker's completion. Park the worker at its run-start
+            // barrier to hold RESTORING while the folder-less label is observed.
+            try (SweepHold hold = holdSweep()) {
+                ScreenDriver.openDownloads(context);
+                Check.that(context.computeOnClient(client -> Wdl.state()) == CaptureState.RESTORING
+                        && context.computeOnClient(client -> Wdl.restoringFolderName()) == null,
+                        "the deferred sweep must show the folder-less restoring label on screen open");
+                Check.that(waitForWidgetText(context, resolved("wdl.screen.downloads.restoring_sweep")),
+                        "the restoring label must be the sweep-cleanup line");
+            }
             closeScreen(context);
             waitIdle(context);
+
             chat.clear();
-            context.runOnClient(client -> Wdl.launchSweep(saves));
-            pressToggle(context);
-            Check.that(chatContains(chat, resolved("wdl.chat.busy_restoring_sweep")),
-                    "a quick-start during the sweep must get the sweep-flavored busy line");
+            try (SweepHold hold = holdSweep()) {
+                context.runOnClient(client -> Wdl.launchSweep(saves));
+                pressToggle(context);
+                Check.that(waitForChat(context, chat, resolved("wdl.chat.busy_restoring_sweep")),
+                        "a quick-start during the sweep must get the sweep-flavored busy line");
+            }
             waitIdle(context);
         }
         endCase(context, saves, folder);
@@ -442,5 +450,59 @@ public class RestoreFlowTest implements FabricClientGameTest {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+    }
+
+    /**
+     * Installs a run-start barrier so the next sweep worker parks as it begins, holding the single-flight
+     * RESTORING flip until the returned handle is closed, which releases the worker and restores the no-op
+     * barrier.
+     */
+    private static SweepHold holdSweep() {
+        CountDownLatch release = new CountDownLatch(1);
+        RestoreOperation.RestoreSweep.runStartBarrierForTest(() -> awaitUninterruptibly(release));
+        return new SweepHold(release);
+    }
+
+    private static final class SweepHold implements AutoCloseable {
+        private final CountDownLatch release;
+
+        private SweepHold(CountDownLatch release) {
+            this.release = release;
+        }
+
+        @Override
+        public void close() {
+            release.countDown();
+            RestoreOperation.RestoreSweep.runStartBarrierForTest(() -> {});
+        }
+    }
+
+    private static void awaitUninterruptibly(CountDownLatch latch) {
+        boolean interrupted = false;
+        while (true) {
+            try {
+                latch.await();
+                break;
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static boolean waitForWidgetText(ClientGameTestContext context, String expected) {
+        for (int tick = 0; tick < IDLE_WAIT_TICKS && !hasWidgetText(context, expected); tick++) {
+            context.waitTick();
+        }
+        return hasWidgetText(context, expected);
+    }
+
+    private static boolean waitForChat(ClientGameTestContext context, LogCapture chat, String expected) {
+        for (int tick = 0; tick < IDLE_WAIT_TICKS && !chatContains(chat, expected); tick++) {
+            context.waitTick();
+        }
+        return chatContains(chat, expected);
     }
 }

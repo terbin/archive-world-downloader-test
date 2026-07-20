@@ -796,6 +796,13 @@ public final class RestoreOperation {
         /** Injectable wall clock; production reads the system clock, a test drives it deterministically. */
         static LongSupplier clock = System::currentTimeMillis;
 
+        private static final Runnable NO_RUN_START_BARRIER = () -> {};
+
+        // A test-only barrier the sweep worker awaits once as it starts, so a client gametest can park the sweep
+        // and hold the single-flight RESTORING flip while it observes the screen. Production leaves the no-op
+        // default in place; resetForTest restores it.
+        private static volatile Runnable runStartBarrier = NO_RUN_START_BARRIER;
+
         // Refreshed only by a completed run(); hasWork (main thread) reads it, run() (worker) publishes it.
         private static volatile @Nullable Memo memo;
 
@@ -806,11 +813,23 @@ public final class RestoreOperation {
 
         private RestoreSweep() {}
 
-        /** Drops the memo, the missing-folder notice set, and the injected clock back to production. */
+        /**
+         * Drops the memo, the missing-folder notice set, the injected clock, and the run-start barrier back to
+         * production.
+         */
         public static void resetForTest() {
             memo = null;
             reportedMissing.clear();
             clock = System::currentTimeMillis;
+            runStartBarrier = NO_RUN_START_BARRIER;
+        }
+
+        /**
+         * Installs the barrier the next {@link #run(Path)} awaits as it starts, the seam a client gametest uses to
+         * park the sweep worker and hold the single-flight RESTORING flip while it drives the screen.
+         */
+        public static void runStartBarrierForTest(Runnable barrier) {
+            runStartBarrier = barrier;
         }
 
         /** The blocker that keeps a swept attempt (or a spared part) around, driving hasWork past the TTL. */
@@ -887,6 +906,7 @@ public final class RestoreOperation {
          * orphaned export parts older than an hour. Refreshes the memo from the resulting layout.
          */
         public static SweepResult run(Path savesDirectory) {
+            runStartBarrier.run();
             long now = clock.getAsLong();
             List<Path> movedBack = new ArrayList<Path>();
             List<Path> relocated = new ArrayList<Path>();
