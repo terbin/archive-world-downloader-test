@@ -25,8 +25,6 @@ import world.thearchive.wdl.core.WdlConfig;
 public class WdlPausedSaveCompletionTest implements FabricClientGameTest {
     @Override
     public void runTest(ClientGameTestContext context) {
-        Check.that(false, "deliberate probe: proves a failed gametest assertion turns this workflow red. "
-                + "Revert this line, it is not a real check");
         try (MultiplayerFixture fixture = MultiplayerFixture.connect(context)) {
             asyncSaveCompletesWithoutTick(context);
             nothingCapturedCompletesWithoutTick(context);
