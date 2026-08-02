@@ -39,10 +39,10 @@ class EntityPacketCaptureTest {
         long boardingChunk = ChunkPos.asLong(0, 0);
         long farChunk = ChunkPos.asLong(4, 0);
         EntityPacketCapture capture = capture();
-        capture.spawn(1, VEHICLE_UUID, boardingChunk, pos(8.0, 64.0, 8.0), addEntity(1, VEHICLE_UUID));
-        capture.spawn(2, RIDER_UUID, boardingChunk, pos(8.0, 65.0, 9.0), addEntity(2, RIDER_UUID));
+        capture.spawn(1, VEHICLE_UUID, boardingChunk, entityPos(8.0, 64.0, 8.0), addEntity(1, VEHICLE_UUID));
+        capture.spawn(2, RIDER_UUID, boardingChunk, entityPos(8.0, 65.0, 9.0), addEntity(2, RIDER_UUID));
         capture.recordPassengers(1, new int[] { 2 });
-        capture.reposition(1, farChunk, pos(72.0, 64.0, 8.0));
+        capture.reposition(1, farChunk, entityPos(72.0, 64.0, 8.0));
 
         capture.onMove(2, new ClientboundMoveEntityPacket.Rot(2, (byte) 64, (byte) 0, true));
 
@@ -56,7 +56,7 @@ class EntityPacketCaptureTest {
     @Test
     void aPositionCarryingMoveRehomesTheEntityToTheChunkItEndsIn() {
         EntityPacketCapture capture = capture();
-        capture.spawn(1, VEHICLE_UUID, ChunkPos.asLong(0, 0), pos(12.0, 64.0, 8.0), addEntity(1, VEHICLE_UUID));
+        capture.spawn(1, VEHICLE_UUID, ChunkPos.asLong(0, 0), entityPos(12.0, 64.0, 8.0), addEntity(1, VEHICLE_UUID));
 
         // A relative move is a delta in 1/4096 of a block off the held position, so this walks seven blocks east,
         // across the chunk border at x=16.
@@ -81,7 +81,7 @@ class EntityPacketCaptureTest {
         return pos;
     }
 
-    private static EntityPos pos(double x, double y, double z) {
+    private static EntityPos entityPos(double x, double y, double z) {
         return new EntityPos(x, y, z, 0f, 0f);
     }
 

@@ -13,6 +13,9 @@ runs/
 logs/
 crash-reports/
 
+# Verification output written beside the build: the check gate and the tip-acceptance tiers
+*.log
+
 # IDE
 .idea/
 *.iml

@@ -34,7 +34,7 @@ import world.thearchive.wdl.platform.WdlCommands;
 
 /**
  * NeoForge implementation of {@link world.thearchive.wdl.platform.PlatformBridge PlatformBridge}, constructed by
- * {@code WdlNeoForge} with the mod event bus injected into its {@code @Mod} constructor; every NeoForge / vanilla call
+ * {@link WdlNeoForge} with the mod event bus injected into its {@code @Mod} constructor; every NeoForge / vanilla call
  * happens inside the methods.
  *
  * <p>The four loader-specific methods (keybind/tick/disconnect/config-directory) map to NeoForge's own event buses (cf.
@@ -44,7 +44,7 @@ import world.thearchive.wdl.platform.WdlCommands;
  * <p>NeoForge splits a <i>mod</i> event bus (lifecycle/registration, e.g. {@link RegisterKeyMappingsEvent}) from the
  * <i>game</i> event bus ({@link NeoForge#EVENT_BUS}, gameplay, e.g. {@link ClientTickEvent.Post}). A {@code KeyMapping}
  * can only be registered by listening to {@link RegisterKeyMappingsEvent} on the mod bus, which is reachable only from
- * the {@code @Mod} constructor. {@code WdlNeoForge} therefore passes that injected bus straight to this bridge's
+ * the {@code @Mod} constructor. {@link WdlNeoForge} therefore passes that injected bus straight to this bridge's
  * constructor, which holds it for {@link #registerKeybind}.
  */
 final class NeoForgePlatformBridge extends AbstractPlatformBridge {

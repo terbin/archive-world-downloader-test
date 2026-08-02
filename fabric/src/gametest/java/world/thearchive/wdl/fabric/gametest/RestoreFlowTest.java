@@ -303,10 +303,10 @@ public class RestoreFlowTest implements FabricClientGameTest {
         try (LogCapture chat = new LogCapture(BRIDGE_LOGGER);
                 TestSingleplayerContext singleplayer = context.worldBuilder().create()) {
             context.waitTicks(5);
-            // Enumerating forbidden keys let anything unlisted through and tied the assertion to arguments the
-            // flow supplies. The update notice rides a second join hook gated by neither the download setting nor
-            // the remote-world test, so it is the one line that may legitimately land here; its prefix is taken
-            // from the catalog rather than written out, so a copy edit moves it and a mismatch fails loud.
+            // Reads the channel rather than a list of forbidden keys, so a line nobody thought to list cannot
+            // pass. The update notice rides a second join hook gated by neither the download setting nor the
+            // remote-world test, so it is the one line that may legitimately land here; its prefix is taken from
+            // the catalog rather than written out, so a copy edit moves it and a mismatch fails loud.
             String spoken = chatOtherThan(chat, resolved("wdl.chat.update_available", "", "", "", "").split(":")[0]);
             Check.that(spoken == null,
                     "a singleplayer world open with auto-download on must stay silent, heard: " + spoken);

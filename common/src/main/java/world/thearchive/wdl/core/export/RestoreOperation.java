@@ -479,7 +479,7 @@ public final class RestoreOperation {
 
     /**
      * The next free attempt directory under the temporary root, created: folderName-1, then -2 on collision. A vanished
-     * temp root (another instance emptied and removed it between our create calls) is re-created and the same name
+     * temporary root (another instance emptied and removed it between our create calls) is re-created and the same name
      * retried.
      */
     private Path createAttemptDirectory(Path temporaryRoot) throws IOException {
