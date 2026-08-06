@@ -94,3 +94,5 @@ final class RegionMath {
         return chunkAsLong(chunkX, chunkZ);
     }
 }
+
+// trigger probe B: core surface
