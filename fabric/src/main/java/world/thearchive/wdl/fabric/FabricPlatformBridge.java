@@ -130,3 +130,5 @@ public final class FabricPlatformBridge extends AbstractPlatformBridge {
                 wdlCommandTree(commands, ClientCommandManager::literal, ClientCommandManager::argument)));
     }
 }
+
+// probe B: loader tree
