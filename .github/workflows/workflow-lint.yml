@@ -1,11 +1,9 @@
 name: Workflow lint
 
-# actionlint over .github/workflows/. Nothing else in the repo reads this YAML: gradle never sees it, the unit
-# suite never parses it, and GitHub reports a malformed workflow only as a run that never appears. So a broken
-# trigger filter, a mistyped runner label, an expression referencing a context the event does not carry, or a
-# needs: edge to a job that no longer exists are all silent until the run they were supposed to produce is
-# missing. This tier is what makes them loud. Advisory like the other non-required tiers; the required gate
-# stays ci.yml alone.
+# actionlint over .github/workflows/. Nothing else in the repo reads this YAML: gradle never sees it and the
+# unit suite never parses it. GitHub does report a file it cannot parse, as an "Invalid workflow file" run, but
+# a workflow that parses cleanly and is still wrong stays silent until the run it should have produced turns
+# out to be missing. Advisory, like the other non-required tiers.
 on:
   push:
     branches:
@@ -13,15 +11,13 @@ on:
       # Version branches too (three-part 1.21.11/26.1.2, two-part 26.2), matching the other tiers.
       - "[0-9]+.[0-9]+.[0-9]+"
       - "[0-9]+.[0-9]+"
-    # The subject is the workflow directory, and nothing outside it can change what actionlint reads. Unlike
-    # the other filtered tiers this file IS inside its own paths list, so editing the job does trigger it.
+    # Unlike the two paths tiers this file sits inside its own filter, so editing the job triggers it.
     paths:
       - '.github/workflows/**'
   pull_request:
     paths:
       - '.github/workflows/**'
-  # The action tracks actionlint's own latest release rather than a pinned tool version, so a newer linter can
-  # carry a rule this tree has never been checked against. Dispatch runs the current one over an unchanged tree.
+  # The tool version floats (see the step below), so a newer linter can carry a rule this tree has never run.
   workflow_dispatch:
 
 permissions:
@@ -29,15 +25,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Cancel superseded PR runs; a dev / version-branch run that has started is left to finish (a queued run can
-  # still be superseded by a newer push).
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-# Load-bearing: selects bash's documented template, bash --noprofile --norc -eo pipefail {0}. Without it a
-# pipeline reports only its last command's status, so a failed call can read as green behind a filter.
-defaults:
-  run:
-    shell: bash
 
 jobs:
   workflow-lint:
@@ -52,10 +40,9 @@ jobs:
           persist-credentials: false
 
       # A wrapper action rather than the rhysd/actionlint Docker image, because Dependabot's github-actions
-      # ecosystem tracks a uses: reference to a repository and would leave an image digest to age unseen. Every
-      # input is left at its default on purpose: no files glob, so actionlint discovers .github/workflows/
-      # itself and picks up a new workflow with no edit here; shellcheck on, so each run: block is linted as
-      # the shell script it is; and version at latest, since pinning the tool would freeze the rule set behind
-      # a number nothing in the repo updates.
+      # parser skips a docker:// reference outright and the digest would age unseen. Every input is left at its
+      # default on purpose: no files glob, so actionlint discovers the directory itself and covers a new
+      # workflow with no edit here; shellcheck on, so each run: block is linted as the shell script it is; and
+      # version at latest, since pinning the tool would freeze the rule set behind a number nothing updates.
       - name: Run actionlint
         uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7  # v2.2.0
