@@ -178,3 +178,5 @@ it, and presents itself under its own name and its own icon.
 ## Disclaimer
 
 NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
+
+<!-- trigger probe A: docs-only -->
