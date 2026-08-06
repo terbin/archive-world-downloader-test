@@ -84,3 +84,5 @@ jobs:
             neoforge/build/libs/*.jar
             !neoforge/build/libs/*-sources.jar
           if-no-files-found: error
+
+# probe D: workflow-only
