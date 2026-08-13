@@ -1,0 +1,19 @@
+# The shipped release matrix: one line per Minecraft band, then that band's loader set.
+#
+# The release-finalize workflow reads this to derive the expected band-times-loader jar set for a version and
+# fails the coordinated release if any is missing from the aggregated GitHub release. It is the single source
+# of truth for the matrix: it cannot be inferred from the tags or branches that happen to exist, because a
+# forgotten band would then silently shrink the expected set and the completeness gate would pass on a partial
+# release. Adding a band is one line here and the gate logic does not change. A band may carry its own loader
+# set (a later Forge-on-26.2 is one edited line), so loaders are listed per band, never assumed to be two.
+#
+# Format: <minecraft_version> <loader>[,<loader>...]   (blank lines and #-comments ignored)
+# Expected jar per entry: archive-wdl-<loader>-<version>+<minecraft_version>.jar
+1.21.3   fabric,neoforge
+1.21.4   fabric,neoforge
+1.21.5   fabric,neoforge
+1.21.8   fabric,neoforge
+1.21.10  fabric,neoforge
+1.21.11  fabric,neoforge
+26.1.2   fabric,neoforge
+26.2     fabric,neoforge

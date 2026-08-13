@@ -1,0 +1,118 @@
+name: Release finalize (verify matrix, publish)
+
+# The single deliberate action that turns the shared DRAFT GitHub release into a published one. Each band's
+# release.yml run appends that band's two jars and its reproducibility record to one shared draft release
+# titled at the product version (the mod_version core, e.g. 1.1.0). This workflow, run by the maintainer once
+# every band's run is green, reads the declared matrix in release-matrix.txt, fails loudly if any expected
+# band-times-loader jar is missing from the draft, sets the canonical product changelog as the release body,
+# and publishes the draft. Publishing a draft is the only moment the release becomes public and the only moment
+# a release event fires, so a future release-announcement webhook fires once for the whole matrix. It takes no
+# publish secrets (the built-in GITHUB_TOKEN covers the release), and it never touches CurseForge or Modrinth,
+# which are published per band by release.yml and are unchanged here.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Product version core to finalize (the release tag, e.g. 1.1.0). No +<mc>."
+        required: true
+        type: string
+
+permissions:
+  contents: write   # publish the GitHub release (draft -> published) and edit its notes
+
+concurrency:
+  group: release-finalize-${{ github.event.inputs.version }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # the commit-mode changelog needs full history
+
+      # Matrix-completeness gate. release-matrix.txt is the single source of truth for the shipped band set: it
+      # is a declared list, not inferred from the tags or branches that happen to exist, because a forgotten
+      # band would then silently shrink the expected set and this gate would pass on an incomplete release. Each
+      # "<mc> <loader>[,<loader>...]" line expands to archive-wdl-<loader>-<version>+<mc>.jar; the gate fails,
+      # naming every miss, unless the draft release carries all of them. Loaders are read per band, so a later
+      # third loader on one band is one edited manifest line and this logic does not change.
+      - name: Verify the release carries the full matrix
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          [ -f release-matrix.txt ] || { echo "::error::release-matrix.txt not found on this ref"; exit 1; }
+          expected=()
+          while read -r mc loaders; do
+            [ -n "$mc" ] || continue
+            IFS=',' read -ra ls <<< "$loaders"
+            for l in "${ls[@]}"; do
+              expected+=("archive-wdl-${l}-${VERSION}+${mc}.jar")
+            done
+          done < <(grep -vE '^[[:space:]]*(#|$)' release-matrix.txt)
+          if [ "${#expected[@]}" -eq 0 ]; then
+            echo "::error::release-matrix.txt declared no band-times-loader entries"; exit 1
+          fi
+          mapfile -t present < <(gh release view "$VERSION" --json assets --jq '.assets[].name')
+          missing=()
+          for e in "${expected[@]}"; do
+            printf '%s\n' "${present[@]}" | grep -qxF -- "$e" || missing+=("$e")
+          done
+          if [ "${#missing[@]}" -ne 0 ]; then
+            printf '::error::missing band-times-loader jar: %s\n' "${missing[@]}"
+            echo "Release '$VERSION' is incomplete: ${#missing[@]} of ${#expected[@]} expected jars missing. Not publishing." >&2
+            exit 1
+          fi
+          echo "matrix complete: all ${#expected[@]} expected jars present in release '$VERSION'."
+
+      - name: Generate the product changelog
+        id: changelog
+        uses: mikepenz/release-changelog-builder-action@c9bcd8238b6f41e05561348339429d360b1c0247  # v6.2.3
+        with:
+          mode: "COMMIT"
+          configurationJson: |
+            {
+              "template": "#{{CHANGELOG}}",
+              "commit_template": "- #{{TITLE}} (`#{{MERGE_SHA}}`)",
+              "categories": [
+                { "title": "## Features", "labels": ["feat"] },
+                { "title": "## Fixes", "labels": ["fix"] },
+                { "title": "## Build", "labels": ["build"] },
+                { "title": "## CI", "labels": ["ci"] },
+                { "title": "## Other", "labels": [] }
+              ],
+              "label_extractor": [
+                {
+                  "pattern": "^(feat|fix|build|ci|docs|refactor|test|perf|style)(\\(.*\\))?(!)?: ",
+                  "on_property": "title",
+                  "target": "$1"
+                }
+              ]
+            }
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Set the canonical changelog as the one release body (only when non-empty, so a repo with no prior range
+      # keeps the draft's own notes), then publish the draft. draft=false is the single public-going action.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          NOTES: ${{ steps.changelog.outputs.changelog }}
+        run: |
+          set -euo pipefail
+          if [ -n "${NOTES//[[:space:]]/}" ]; then
+            gh release edit "$VERSION" --notes "$NOTES"
+          fi
+          gh release edit "$VERSION" --draft=false
+          echo "published release '$VERSION'."
