@@ -150,10 +150,12 @@ tasks.register("printVersion") {
 }
 
 // Release publishing (mod-publish-plugin), driven by the release workflow on a version tag. It uploads the
-// remapped Fabric jar to Modrinth and creates the single GitHub release that also carries the NeoForge jar
-// (attached by :neoforge's parent-linked github block). The published version is project.version (mod_version +
-// the MC build-metadata, set in wdl.java-conventions), and the changelog arrives via the CHANGELOG env the release
-// workflow sets; nothing publishes on an ordinary build. Coordinates live in gradle.properties.
+// remapped Fabric jar to CurseForge and Modrinth per this band's MC version. The single cross-band GitHub
+// release is NOT created here: the plugin cannot append to one release across the separate per-band runs, so
+// the release workflow manages the GitHub release natively with gh (one shared draft per product version that
+// each band appends to). The published version is project.version (mod_version + the MC build-metadata, set in
+// wdl.java-conventions), and the changelog arrives via the CHANGELOG env the release workflow sets; nothing
+// publishes on an ordinary build. Coordinates live in gradle.properties.
 publishMods {
     file.set(tasks.jar.flatMap { it.archiveFile })
     changelog.set(providers.environmentVariable("CHANGELOG").orElse(""))
@@ -185,20 +187,5 @@ publishMods {
         client.set(true)
         server.set(false)
         requires("fabric-api")
-    }
-
-    github {
-        repository.set("thearchive-world/archive-world-downloader")
-        accessToken.set(providers.environmentVariable("GITHUB_TOKEN"))
-        // target_commitish must be a branch or commit SHA, not the tag name, or GitHub 422s. GITHUB_SHA is the
-        // tag's commit; GITHUB_REF_NAME would pass the tag.
-        commitish.set(providers.environmentVariable("GITHUB_SHA"))
-        displayName.set("${property("mod_version")} (MC ${property("minecraft_version")})")
-        // This block creates the single GitHub release and carries the Fabric jar (the top-level file above).
-        // The NeoForge jar rides on this same release: :neoforge's own github block attaches it via the plugin's
-        // parent mechanism (parent(publishGithub)), which uploads to this task's release instead of creating a
-        // second one. So the release still holds both loader jars, with no additionalFile(Project): that
-        // overload resolves the project through Gradle's deprecated dependency-notation path (a hard error in
-        // Gradle 10), whereas parent navigates to a task and sidesteps it.
     }
 }
