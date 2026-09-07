@@ -16,7 +16,7 @@ body:
     attributes:
       label: Confirm
       options:
-        - label: I downloaded the mod from Modrinth or CurseForge and have not modified it.
+        - label: I downloaded the mod from CurseForge or the GitHub releases and have not modified it.
           required: true
 
   - type: input
