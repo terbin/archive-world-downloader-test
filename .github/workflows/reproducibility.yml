@@ -140,6 +140,7 @@ jobs:
           hash_jars > run1.sha
           echo "run 1:"; cat run1.sha
           keep_jars run1
+          sed -i '1i // perturbed' fabric/src/main/java/world/thearchive/wdl/fabric/FabricConnectionTee.java
           ./gradlew clean assemble --no-build-cache
           hash_jars > run2.sha
           echo "run 2:"; cat run2.sha
