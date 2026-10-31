@@ -10,10 +10,10 @@
 
 [versions]
 loom = "1.17.19"
-moddev = "2.0.146"
-spotless = "8.10.1"
+moddev = "2.0.148"
+spotless = "8.10.4"
 errorprone-plugin = "5.1.0"
-mod-publish-plugin = "2.2.0"
+mod-publish-plugin = "2.2.1"
 
 [plugins]
 loom = { id = "fabric-loom", version.ref = "loom" }
@@ -31,6 +31,6 @@ errorprone-gradle-plugin = { module = "net.ltgt.gradle:gradle-errorprone-plugin"
 # Nullness + test tool libraries consumed by the build-logic convention plugins; catalogued so Dependabot
 # tracks their currency (see the header note). The JUnit BOM's 6.x major is held back in dependabot.yml.
 jspecify        = { module = "org.jspecify:jspecify",                  version = "1.0.0" }
-errorprone-core = { module = "com.google.errorprone:error_prone_core", version = "2.50.0" }
-nullaway        = { module = "com.uber.nullaway:nullaway",             version = "0.14.1" }
+errorprone-core = { module = "com.google.errorprone:error_prone_core", version = "2.51.0" }
+nullaway        = { module = "com.uber.nullaway:nullaway",             version = "0.14.3" }
 junit-bom       = { module = "org.junit:junit-bom",                    version = "5.14.4" }
